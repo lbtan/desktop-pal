@@ -62,8 +62,37 @@ body {
 }
 
 #menu[hidden],
-#bubble[hidden] {
+#bubble[hidden],
+#timer[hidden],
+#menu [hidden] {
   display: none;
+}
+
+#menu .row {
+  display: flex;
+  gap: 4px;
+}
+
+#menu .row button {
+  flex: 1;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+
+/* ---------- focus countdown ---------- */
+
+#timer {
+  position: absolute;
+  left: 50%;
+  bottom: 114px;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  background: #fffdf7;
+  border: 2px solid #3a3a4a;
+  border-radius: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 #menu button {
@@ -225,6 +254,21 @@ body {
 
 [data-mode="sleep"] #bob {
   animation-duration: 4s;
+}
+
+/* Calm, slow breathing while she works. */
+[data-mode="focus"] #bob {
+  animation-duration: 3.2s;
+}
+
+@keyframes hop {
+  50% {
+    transform: translateY(-14px) scaleY(1.04);
+  }
+}
+
+[data-mode="celebrate"] #bob {
+  animation: hop 0.45s ease-in-out infinite;
 }
 
 [data-mode="sleep"] #zzz {

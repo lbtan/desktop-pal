@@ -31,5 +31,17 @@ export const messages = {
 
   wake: ["我没睡！"],
 
+  focusStart: ["现在开始lock in！"],
+
+  focusPet: ["干嘛，专心点"],
+
+  focusDone: ["完成啦！玩会手机奖励下自己"],
+
+  focusQuit: ["等会见哦"],
+
+  autostartOn: ["以后每次开机我都在！"],
+
+  autostartOff: ["好吧，想take a break 是吧"],
+
   bye: ["晚安世界"],
 };

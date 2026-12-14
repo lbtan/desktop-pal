@@ -9,10 +9,18 @@
   </head>
 
   <body>
+    <div id="timer" hidden></div>
+
     <div id="bubble" hidden></div>
 
     <div id="menu" hidden>
-      <button data-action="snooze">not today 😴</button>
+      <div class="row" data-show="idle">
+        <button data-action="focus25">🍅 25 min</button>
+        <button data-action="focus50">🍅 50 min</button>
+      </div>
+      <button data-action="stopFocus" data-show="focus">stop focusing</button>
+      <button data-action="snooze" data-show="idle">not today 😴</button>
+      <button data-action="autostart" id="autostart-btn">start with computer</button>
       <button data-action="quit">bye for now</button>
     </div>
 

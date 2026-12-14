@@ -4,9 +4,22 @@ import {
   cursorPosition,
   getCurrentWindow,
 } from "@tauri-apps/api/window";
+import {
+  disable as disableAutostart,
+  enable as enableAutostart,
+  isEnabled as autostartEnabled,
+} from "@tauri-apps/plugin-autostart";
 import { messages } from "./messages";
 
-type Mode = "idle" | "walk" | "sleep" | "held" | "fall" | "dizzy";
+type Mode =
+  | "idle"
+  | "walk"
+  | "sleep"
+  | "held"
+  | "fall"
+  | "dizzy"
+  | "focus"
+  | "celebrate";
 
 // Must match the window size in tauri.conf.json.
 const WIN_W = 240;
@@ -19,12 +32,16 @@ const HARD_LANDING = 900;
 // Minutes between unprompted remarks.
 const CHAT_MIN = 4;
 const CHAT_MAX = 9;
+// Long enough that only the focus timer ends it.
+const FOREVER = 1e7;
 
 const win = getCurrentWindow();
 const pal = document.querySelector<HTMLElement>("#pal")!;
 const bubble = document.querySelector<HTMLElement>("#bubble")!;
 const menu = document.querySelector<HTMLElement>("#menu")!;
 const fx = document.querySelector<HTMLElement>("#fx")!;
+const timer = document.querySelector<HTMLElement>("#timer")!;
+const autostartBtn = document.querySelector<HTMLElement>("#autostart-btn")!;
 
 // ---------- "not today" ----------
 
@@ -64,18 +81,29 @@ function pickLine(): string {
   return pick(messages.nag);
 }
 
+function busy(): boolean {
+  return mode === "held" || mode === "fall" || mode === "dizzy";
+}
+
 function chatter() {
-  const busy: Mode[] = ["held", "fall", "dizzy"];
-  if (busy.includes(mode)) {
+  if (busy()) {
     nextChatAt = Date.now() + 20_000;
     return;
   }
   nextChatAt = Date.now() + rand(CHAT_MIN, CHAT_MAX) * 60_000;
+  // No chit-chat while she's concentrating.
+  if (focusing()) return;
   if (mode !== "sleep") say(pickLine());
 }
 
 function openMenu() {
   bubble.hidden = true;
+  // Show the focus buttons or the stop button, whichever fits.
+  const showing = focusing() ? "focus" : "idle";
+  menu.querySelectorAll<HTMLElement>("[data-show]").forEach((el) => {
+    el.hidden = el.dataset.show !== showing;
+  });
+  refreshAutostartLabel();
   menu.hidden = false;
   clearTimeout(menuTimer);
   menuTimer = window.setTimeout(closeMenu, 8000);
@@ -99,6 +127,61 @@ function hearts() {
     fx.append(el);
     el.addEventListener("animationend", () => el.remove());
   }
+}
+
+// ---------- focus sessions ----------
+
+// Saved so a session survives the app restarting.
+let focusEnd = Number(localStorage.getItem("pal-focus-end")) || 0;
+let focusMinutes = Number(localStorage.getItem("pal-focus-length")) || 0;
+let shownSeconds = -1;
+
+const focusing = () => focusEnd > 0;
+
+function startFocus(minutes: number) {
+  focusMinutes = minutes;
+  focusEnd = Date.now() + minutes * 60_000;
+  localStorage.setItem("pal-focus-end", String(focusEnd));
+  localStorage.setItem("pal-focus-length", String(minutes));
+  shownSeconds = -1;
+  updateTimer();
+  if (!busy()) setMode("focus", FOREVER);
+  say(pick(messages.focusStart));
+}
+
+function endFocus() {
+  focusEnd = 0;
+  shownSeconds = -1;
+  localStorage.removeItem("pal-focus-end");
+  localStorage.removeItem("pal-focus-length");
+  timer.hidden = true;
+}
+
+function finishFocus() {
+  // Running total of focused minutes, for coins and levels later.
+  const total = Number(localStorage.getItem("pal-focus-total")) || 0;
+  localStorage.setItem("pal-focus-total", String(total + focusMinutes));
+  endFocus();
+  if (!busy()) setMode("celebrate", 4);
+  hearts();
+  hearts();
+  say(pick(messages.focusDone));
+}
+
+function stopFocus() {
+  endFocus();
+  setMode("idle", rand(2, 4));
+  say(pick(messages.focusQuit));
+}
+
+function updateTimer() {
+  const left = Math.max(0, Math.ceil((focusEnd - Date.now()) / 1000));
+  if (left === shownSeconds) return;
+  shownSeconds = left;
+  const m = Math.floor(left / 60);
+  const s = String(left % 60).padStart(2, "0");
+  timer.textContent = `🍅 ${m}:${s}`;
+  timer.hidden = false;
 }
 
 // ---------- moving around ----------
@@ -149,6 +232,10 @@ function place() {
 }
 
 function nextBehaviour() {
+  if (focusing()) {
+    setMode("focus", FOREVER);
+    return;
+  }
   if (mode !== "idle") {
     setMode("idle", rand(2, 5));
     return;
@@ -205,6 +292,11 @@ function frame(now: number) {
     }
   } else if (Date.now() >= modeUntil) {
     nextBehaviour();
+  }
+
+  if (focusing()) {
+    if (Date.now() >= focusEnd) finishFocus();
+    else updateTimer();
   }
 
   place();
@@ -279,6 +371,8 @@ function pet() {
   if (mode === "sleep") {
     setMode("idle", rand(3, 6));
     say(pick(messages.wake));
+  } else if (mode === "focus") {
+    if (Math.random() < 0.5) say(pick(messages.focusPet));
   } else if (Math.random() < 0.35) {
     say(pick(messages.pet));
   }
@@ -304,7 +398,14 @@ function quit() {
   window.setTimeout(() => win.close(), 1500);
 }
 
-const actions: Record<string, () => void> = { snooze, quit };
+const actions: Record<string, () => void> = {
+  snooze,
+  quit,
+  focus25: () => startFocus(25),
+  focus50: () => startFocus(50),
+  stopFocus,
+  autostart: toggleAutostart,
+};
 
 menu.addEventListener("click", (e) => {
   const action = (e.target as HTMLElement).dataset.action;
@@ -313,10 +414,56 @@ menu.addEventListener("click", (e) => {
   actions[action]?.();
 });
 
+// ---------- starting with the computer ----------
+
+// In `tauri dev` these would register the throwaway debug build,
+// so they only do anything in the real, installed app.
+async function setupAutostart() {
+  if (import.meta.env.DEV || localStorage.getItem("pal-autostart-set")) return;
+  try {
+    await enableAutostart();
+    localStorage.setItem("pal-autostart-set", "1");
+  } catch (err) {
+    console.error("autostart", err);
+  }
+}
+
+async function refreshAutostartLabel() {
+  if (import.meta.env.DEV) {
+    autostartBtn.hidden = true;
+    return;
+  }
+  try {
+    const on = await autostartEnabled();
+    autostartBtn.textContent = `start with computer ${on ? "✓" : "✗"}`;
+  } catch {
+    autostartBtn.hidden = true;
+  }
+}
+
+async function toggleAutostart() {
+  if (import.meta.env.DEV) return;
+  try {
+    if (await autostartEnabled()) {
+      await disableAutostart();
+      say(pick(messages.autostartOff));
+    } else {
+      await enableAutostart();
+      say(pick(messages.autostartOn));
+    }
+    localStorage.setItem("pal-autostart-set", "1");
+  } catch (err) {
+    console.error("autostart", err);
+  }
+}
+
 // ---------- go ----------
 
 async function start() {
   await refreshBounds();
+  // A session that ran out while the app was closed doesn't count.
+  if (focusing() && Date.now() >= focusEnd) endFocus();
+  setupAutostart();
   // Drop in from above the floor.
   x = rand(bounds.left, bounds.right);
   y = bounds.floor - 260;

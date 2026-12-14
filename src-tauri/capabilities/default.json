@@ -9,6 +9,9 @@
     "core:window:allow-cursor-position",
     "core:window:allow-show",
     "core:window:allow-close",
-    "opener:default"
+    "opener:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
   ]
 }
